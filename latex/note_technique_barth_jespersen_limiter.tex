@@ -1,0 +1,182 @@
+\documentclass[12pt,a4paper]{article}
+
+% --- Paquets requis ---
+\usepackage[french]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath, amsfonts, amssymb, amsthm}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+% --- Configuration hyperref ---
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue
+}
+
+% --- Macros mathématiques ---
+\newcommand{\R}{\mathbb{R}}
+% \newcommand{\Omega}{\Omega}
+\newcommand{\uij}{\bar{u}_i}
+\newcommand{\uj}{\bar{u}_j}
+
+\title{\textbf{Limiteur de Barth-Jespersen}}
+\author{Note Technique}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Ce document présente une formulation rigoureuse et détaillée du limiteur de pente de Barth-Jespersen, abondamment utilisé dans la méthode des volumes finis de haut ordre sur maillages non structurés.
+\end{abstract}
+
+\section{Contexte Théorique}
+
+On note $\phi$,  l'inconnue scalaire de l'équation de dérive-diffusion,
+\[
+\frac{\partial \phi}{\partial t} + \vec\nabla\cdot(\vec U\,\phi) = \vec\nabla\cdot(D\,\vec\nabla\phi) + Q
+\]
+(une concentration, une température, \ldots).
+
+On considère une reconstruction linéaire non limitée de $\phi$ au centre de la cellule $i$ vers une face $f$ :
+\[
+\phi_{f,i} = \phi_i + \vec{\nabla}\phi_i \cdot \vec{r}_{i \to f}
+\]
+Le limiteur de Barth-Jespersen borne cette reconstruction :
+\[
+\alpha_i = \min_{f \in \mathcal{F}(i)} \theta_{i,f}, \qquad
+\theta_{i,f} =
+\begin{cases}
+\min\left(1,\, \dfrac{\phi_i^{\max}-\phi_i}{\phi_{f,i}-\phi_i}\right) & \text{si } \phi_{f,i}-\phi_i>0\\[10pt]
+\min\left(1,\, \dfrac{\phi_i^{\min}-\phi_i}{\phi_{f,i}-\phi_i}\right) & \text{si } \phi_{f,i}-\phi_i<0\\[10pt]
+1 & \text{si } \phi_{f,i}-\phi_i=0
+\end{cases}
+\]
+avec $\phi_i^{\max} = \max(\phi_i, \max_{j\in\mathcal{N}(i)}\phi_j)$ et $\phi_i^{\min} = \min(\phi_i, \min_{j\in\mathcal{N}(i)}\phi_j)$.
+
+\bigskip
+
+\section{Usage du limiteur $\alpha_i$}
+ Il sert à corriger la reconstruction $\phi_{f,i}$ de cette inconnue, pour obtenir la valeur \emph{effectivement utilisée} lors du calcul du flux \emph{advectif} à travers la face $f$,
+\[
+\phi_{f,i}^{\text{lim}} = \phi_i + \alpha_i \left(\vec{\nabla}\phi_i \cdot \vec{r}_{i \to f}\right), \qquad
+F_f = (\vec U \cdot \vec n)\, \phi_{f,i}^{\text{lim}}\, \ell_f
+\]
+où $\vec n$ est la normale à la face et $\ell_f$ sa longueur : c'est bien $\phi_{f,i}^{\text{lim}}$, la valeur de l'inconnue à la face, qui entre dans le flux $F_f$.
+C'est cette valeur limitée $\phi_{f,i}^{\text{lim}}$, et non $\phi_{f,i}$, qui intervient dans le terme correcteur explicite de la méthode de correction différée (\textit{deferred correction}) : la matrice implicite du système linéaire reste bâtie sur le schéma amont d'ordre 1, et seule la correction au second membre (le terme $F_f^{(2)}(\phi^n)-F_f^{(1)}(\phi^n)$) exploite $\alpha_i$ pour retrouver la précision d'ordre 2 là où c'est monotone, et retomber sur l'ordre 1 ($\alpha_i=0 \Rightarrow \phi_{f,i}^{\text{lim}}=\phi_i$) là où une reconstruction linéaire créerait un extremum non physique.
+
+\section*{Démonstration de l'équivalence avec le schéma centré pour $\alpha = 1$}
+
+En analysant la construction du système matriciel et du second membre dans le code, voici la démonstration qui confirme que lorsque $\alpha = 1$, le schéma équivaut exactement à un schéma centré d'ordre 2.
+
+\subsection*{1. Analyse de la reconstruction d'advection pour $\alpha = 1$}
+
+La contribution de l'advection au second membre est calculée dans \texttt{build\_RHS\_advection\_correction}.
+
+\paragraph{Matrice d'advection de base (\texttt{build\_advection\_matrix}) :}
+Elle met en œuvre un schéma décentré amont (Upwind) du 1\textsuperscript{er} ordre :
+\[
+F^{\text{Upwind}} = \text{length} \cdot U_n \cdot \phi_{\text{upwind}}
+\]
+Dans le cas où la vitesse va de la cellule $C$ (propriétaire) vers $F$ (voisin), soit $U_n > 0$, la cellule amont est $C$ ($\text{upwind\_cell} = C$) :
+\[
+F^{\text{Upwind}} = \text{length} \cdot U_n \cdot \phi_C
+\]
+
+\paragraph{Second membre de correction (\texttt{build\_RHS\_advection\_correction}) :}
+Lorsque $\alpha = 1$, le terme correcteur calculé est :
+\[
+\phi_{\text{correction}} = 1.0 \cdot (\nabla \phi_C \cdot \boldsymbol{r})
+\]
+où $\boldsymbol{r} = \boldsymbol{f} - \boldsymbol{C}$ est le vecteur reliant le centre de la cellule $C$ au point milieu de la face $\boldsymbol{f}$.
+
+Le flux net équivalent reconstruit à la face devient :
+\[
+\phi_f = \phi_{\text{upwind}} + \phi_{\text{correction}} = \phi_C + \nabla \phi_C \cdot (\boldsymbol{f} - \boldsymbol{C})
+\]
+Pour une face située au milieu du segment reliant les centres $\boldsymbol{C}$ et $\boldsymbol{F}$ (avec $\boldsymbol{f} - \boldsymbol{C} = \frac{\boldsymbol{F} - \boldsymbol{C}}{2}$), en approximant le gradient au centre $\nabla \phi_C$ par une différence centrée $\frac{\phi_F - \phi_C}{\|\boldsymbol{F} - \boldsymbol{C}\|}$, on obtient :
+\[
+\phi_f = \phi_C + \frac{\phi_F - \phi_C}{2} = \frac{\phi_C + \phi_F}{2}
+\]
+
+\subsection*{2. Bilan global du flux d'advection}
+
+Le flux d'advection global injecté dans la résolution temporelle découle de :
+\[
+\text{Flux Total} = - \mathbf{M_A} \boldsymbol{\phi} + \text{RHS\_advection\_correction}
+\]
+En substituant la matrice $1^{\text{er}}$ ordre et le correcteur pour $\alpha = 1$ :
+\[
+\text{Flux Total} = - \text{length} \cdot U_n \cdot \phi_C + \text{length} \cdot U_n \cdot \left( \frac{\phi_F - \phi_C}{2} \right) = - \text{length} \cdot U_n \cdot \left( \frac{\phi_C + \phi_F}{2} \right)
+\]
+On retrouve exactement la moyenne arithmétique des valeurs aux centres des deux cellules adjacentes, ce qui caractérise la formulation du schéma centré spatial (d'ordre 2).
+
+\subsection*{Conclusion}
+\begin{itemize}
+    \item \textbf{$\alpha = 0$} : Le terme \texttt{phi\_correction} s'annule, ce qui retombe sur le schéma Upwind du 1\textsuperscript{er} ordre (très stable mais diffusif).
+    \item \textbf{$\alpha = 1$} : La correction reconstruit la valeur exacte à la face par développement de Taylor au premier ordre, ce qui équivaut au schéma centré d'ordre 2 (précis mais sujet aux oscillations numériques si la solution présente de forts gradients).
+    \item \textbf{$0 < \alpha < 1$} : Le limiteur de Barth-Jespersen bride localement le schéma centré vers le schéma décentré pour garantir la propriété TVD (monotonie) et éviter la création d'extrema non physiques.
+\end{itemize}
+
+-----------------
+
+La correspondance entre l'implémentation Python et la formulation mathématique est la suivante.
+
+\paragraph{Fonction \texttt{limit\_ratio} : calcul de $\theta_{i,f}$}
+
+Cette fonction applique directement le test sur la différence
+$\phi_{f,i} - \phi_i$, avec une tolérance numérique fixée à $10^{-12}$ :
+
+\[
+\theta_{i,f} =
+\begin{cases}
+\displaystyle
+\min\left(1,\frac{\phi_i^{\max}-\phi_i}{\phi_{f,i}-\phi_i}\right),
+& \text{si } \phi_{f,i}-\phi_i > 0, \\[2ex]
+\displaystyle
+\min\left(1,\frac{\phi_i^{\min}-\phi_i}{\phi_{f,i}-\phi_i}\right),
+& \text{si } \phi_{f,i}-\phi_i < 0, \\[2ex]
+1,
+& \text{si } |\phi_{f,i}-\phi_i| < 10^{-12}.
+\end{cases}
+\]
+
+\paragraph{Recherche des extrema locaux dans \texttt{compute\_barth\_jespersen\_limiter}}
+
+Le premier parcours sur les arêtes construit les bornes
+$\phi_i^{\max}$ et $\phi_i^{\min}$ de chaque cellule en comparant la
+valeur de la cellule considérée avec celles de l'ensemble de ses
+voisins directs (\texttt{own} et \texttt{ngh}).
+
+\paragraph{Reconstruction linéaire et calcul de $\alpha_i$}
+
+La reconstruction non limitée à la face est évaluée par :
+
+\begin{verbatim}
+phi_face_own = cfd.phi[own] + np.dot(cfd.cell[own].grad_phi, r_own)
+\end{verbatim}
+
+Le coefficient limiteur global de la cellule est ensuite mis à jour selon
+
+\begin{verbatim}
+alpha[own] = min(alpha[own], limit_ratio(...))
+\end{verbatim}
+
+ce qui correspond exactement à la relation mathématique
+
+\[
+\alpha_i = \min_{f \in \mathcal{F}(i)} \theta_{i,f}.
+\]
+
+\paragraph{Utilisation dans les schémas d'advection et de diffusion}
+
+Dans les fonctions
+\texttt{build\_RHS\_advection\_correction} et
+\texttt{build\_RHS\_diffusion\_correction},
+les gradients locaux sont directement pondérés par
+\texttt{alpha[cell]}, garantissant ainsi la propriété de monotonie tout
+en évitant la création de nouveaux extrema.
+\end{document}

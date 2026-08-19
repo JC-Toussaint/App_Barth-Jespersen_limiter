@@ -1,0 +1,177 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+
+\geometry{top=2.5cm, bottom=2.5cm, left=2.5cm, right=2.5cm}
+
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.96,0.96,0.96}
+
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2
+}
+
+\lstset{style=mystyle}
+
+\title{\textbf{Le Limiteur de Barth-Jespersen en Volumes Finis}\\ \Large Réduction de la sur-dissipation numérique sur maillage non structuré}
+\author{\textbf{Mécanique des Fluides Numérique \& CFD}}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Ce document présente une étude théorique et numérique du schéma de reconstruction MUSCL combiné au limiteur de pente de Barth-Jespersen pour la résolution de l'équation de advection-diffusion-dérive sur maillage non structuré. Nous détaillons la formulation mathématique, la prévention des oscillations non physiques via la propriété LED (\textit{Local Extremum Diminishing}), ainsi que l'approche par correction différée (\textit{Deferred Correction}) pour un solveur temporel implicite.
+\end{abstract}
+
+\section{Introduction et Problématique}
+
+Dans le cadre de la méthode des volumes finis sur maillages non structurés, le schéma amont de premier ordre (\textit{First-Order Upwind}) offre une grande robustesse numérique. Toutefois, il introduit une \textbf{diffusion numérique} (ou sur-dissipation) artificielle très élevée, modélisée localement par un terme de viscosité numérique proportionnel à la taille des mailles:
+\begin{equation}
+\nu_{\text{num}} \sim \frac{1}{2} \|\vec{U}\| h
+\end{equation}
+où $\|\vec{U}\|$ est la norme de la vitesse et $h$ est la taille caractéristique de la maille. Cette sur-dissipation émousse les fronts raides et dégrade fortement la précision spatiale de la solution.
+
+\section{Reconstruction Linéaire d'Ordre Élevé (MUSCL)}
+
+Pour réduire la dissipation numérique tout en conservant la précision spatiale, on utilise une reconstruction linéaire de la variable transportée $\phi$ de la cellule $i$ vers la face $f$:
+\begin{equation}
+\phi_{f, i} = \phi_i + \vec{\nabla}\phi_i \cdot \vec{r}_{i \to f}
+\end{equation}
+où $\vec{r}_{i \to f} = \vec{x}_f - \vec{x}_i$ est le vecteur reliant le centre de la cellule $i$ au centre de la face $f$.
+
+Selon le théorème de Godounov, l'utilisation directe d'une telle reconstruction d'ordre élevé produit des oscillations numériques parasites (phénomène de Gibbs) à proximité des fortes variations de gradient.
+
+\section{Le Limiteur de Barth-Jespersen}
+
+Pour prévenir la création de nouveaux extréma locaux tout en maximisant l'ordre de précision dans les zones régulières, Barth et Jespersen (1989) ont introduit un limiteur de pente scalaire $\alpha_i \in [0, 1]$ appliqué au gradient de chaque cellule:
+\begin{equation}
+\phi_{f, i}^{\text{lim}} = \phi_i + \alpha_i \left( \vec{\nabla}\phi_i \cdot \vec{r}_{i \to f} \right)
+\end{equation}
+
+\subsection{Critère de Monotonie (LED)}
+
+Le facteur de limitation $\alpha_i$ garantit que la valeur reconstruite à chaque face $f$ appartenant au voisinage de la cellule $i$ reste strictly bornée par les valeurs extrêmes observées parmi la cellule $i$ et l'ensemble de ses cellules voisines directes $\mathcal{N}(i)$:
+\begin{equation}
+\phi_i^{\min} \le \phi_{f, i}^{\text{lim}} \le \phi_i^{\max}
+\end{equation}
+avec:
+\begin{equation}
+\phi_i^{\max} = \max \left( \phi_i, \, \max_{j \in \mathcal{N}(i)} \phi_j \right), \quad 
+\phi_i^{\min} = \min \left( \phi_i, \, \min_{j \in \mathcal{N}(i)} \phi_j \right)
+\end{equation}
+
+\subsection{Formulation Mathématique de $\alpha_i$}
+
+Le coefficient $\alpha_i$ pour la cellule $i$ est défini par le minimum sur toutes ses faces $f \in \mathcal{F}(i)$:
+\begin{equation}
+\alpha_i = \min_{f \in \mathcal{F}(i)} \theta_{i, f}
+\end{equation}
+où le facteur de face $\theta_{i, f}$ est donné par:
+\begin{equation}
+\theta_{i, f} = 
+\begin{cases}
+\min \left( 1, \, \dfrac{\phi_i^{\max} - \phi_i}{\phi_{f, i} - \phi_i} \right) & \text{si } \phi_{f, i} - \phi_i > 0 \\[10pt]
+\min \left( 1, \, \dfrac{\phi_i^{\min} - \phi_i}{\phi_{f, i} - \phi_i} \right) & \text{si } \phi_{f, i} - \phi_i < 0 \\[10pt]
+1 & \text{si } \phi_{f, i} - \phi_i = 0
+\end{cases}
+\end{equation}
+avec $\phi_{f, i} = \phi_i + \vec{\nabla}\phi_i \cdot \vec{r}_{i \to f}$ la valeur reconstruite non limitée.
+
+\section{Intégration dans un Solveur Dynamique (Deferred Correction)}
+
+Dans le cadre d'un schéma temporel implicite ($\theta$-schéma), le terme de correction non linéaire est traité de manière explicite via l'approche de \textbf{correction différée} (\textit{Deferred Correction}).
+
+Le flux à travers une face $f$ est décomposé en un terme d'ordre 1 implicite et une correction explicite:
+\begin{equation}
+F_f = \underbrace{F_f^{(1)}(\phi^{n+1})}_{\text{Implicite (Ordre 1)}} + \underbrace{\left( F_f^{(2)}(\phi^n) - F_f^{(1)}(\phi^n) \right)}_{\text{Correction Explicite (RHS)}}
+\end{equation}
+
+Ainsi, le système linéaire résolu à chaque pas de temps conserve une matrice rigoureusement M-matrice (diagonale dominante, assurant la stabilité):
+\begin{equation}
+\left( \mathbf{M} + \theta \Delta t (\mathbf{M}_D + \mathbf{M}_A) \right) \frac{\Delta \phi}{\Delta t} = -(\mathbf{M}_D + \mathbf{M}_A) \phi^n + \mathbf{RHS}_{\text{advection}}(\phi^n)
+\end{equation}
+
+\section{Synthèse des Avantages}
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{lll}
+\toprule
+\textbf{Propriété} & \textbf{Ordre 1 (Upwind)} & \textbf{Ordre 2 + Barth-Jespersen} \\
+\midrule
+Dissipation numérique & Très élevée & Très faible \\
+Monotonie & Garantie & Garantie (Principe du maximum) \\
+Précision aux chocs/fronts & Diffuse & Nette (Préservation des gradients) \\
+Adaptation maillage non structuré & Native & Native \\
+\bottomrule
+\end{tabular}
+\caption{Comparaison des schémas d'advection sur maillages non structurés.}
+\end{table}
+
+
+\section{Le Limiteur de Venkatakrishnan}
+
+Le limiteur de Barth--Jespersen présente une excellente robustesse mais il peut devenir trop dissipatif lorsque la solution est régulière. En particulier, lorsque le gradient est faible, la fonction de limitation n'est pas différentiable, ce qui peut ralentir la convergence des solveurs implicites de type Newton.
+
+Afin d'améliorer ces propriétés, Venkatakrishnan a proposé un limiteur continu et différentiable qui remplace la fonction ``min'' utilisée par Barth--Jespersen par une fonction lisse.
+
+La reconstruction limitée conserve la même forme
+\begin{equation}
+\phi^{\mathrm{lim}}_{f,i}=\phi_i+\alpha_i\,\nabla\phi_i\cdot\mathbf r_{i\rightarrow f},
+\end{equation}
+mais le coefficient $\alpha_i$ est calculé à partir d'une fonction régulière
+\begin{equation}
+\alpha_i=\min_{f\in\partial\Omega_i}\Psi(r_f),
+\end{equation}
+où
+\begin{equation}
+r_f=\frac{\phi_i^{\max}-\phi_i}{\Delta\phi_f},
+\qquad
+\Delta\phi_f=\nabla\phi_i\cdot\mathbf r_{i\rightarrow f},
+\end{equation}
+(si $\Delta\phi_f>0$, avec une définition analogue lorsque $\Delta\phi_f<0$).
+
+La fonction de Venkatakrishnan est généralement écrite
+\begin{equation}
+\Psi(r)=
+\frac{r^2+2r+\varepsilon}
+{r^2+r+2+\varepsilon},
+\end{equation}
+où $\varepsilon=K h^3$ (ou une variante équivalente) est un paramètre dépendant de la taille de maille permettant d'éviter une limitation excessive lorsque la solution est lisse.
+
+\subsection{Avantages}
+
+Comparé au limiteur de Barth--Jespersen, le limiteur de Venkatakrishnan :
+\begin{itemize}
+\item est continûment différentiable ;
+\item réduit la dissipation numérique dans les régions régulières ;
+\item améliore la convergence des solveurs implicites ;
+\item conserve une bonne propriété de préservation des extrema en pratique.
+\end{itemize}
+
+En contrepartie, il n'est pas strictement LED au sens de Barth--Jespersen. Un très léger dépassement des extrema peut apparaître, mais il reste généralement négligeable et le gain en précision est souvent significatif.
+
+\end{document}

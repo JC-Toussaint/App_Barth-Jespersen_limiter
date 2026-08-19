@@ -1,0 +1,251 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{geometry}
+\usepackage{xcolor}
+\usepackage{tikz}
+
+\geometry{top=2.5cm, bottom=2.5cm, left=2.5cm, right=2.5cm}
+
+\definecolor{corrcolor}{rgb}{1,0,0}
+
+\newenvironment{correction}
+  {\begin{quote}\color{corrcolor}\textbf{Correction.}\ }
+  {\end{quote}}
+
+\title{\textbf{Exercice --- Calcul du limiteur de Barth-Jespersen $\alpha_i$}\\
+\Large Cas d'une grille 1D régulière}
+\author{Mécanique des Fluides Numérique \& CFD}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section{Rappel des formules}
+
+On considère une reconstruction linéaire non limitée de $\phi$ au centre de la cellule $i$ vers une face $f$ :
+\[
+\phi_{f,i} = \phi_i + \vec{\nabla}\phi_i \cdot \vec{r}_{i \to f}
+\]
+Le limiteur de Barth-Jespersen borne cette reconstruction :
+\[
+\alpha_i = \min_{f \in \mathcal{F}(i)} \theta_{i,f}, \qquad
+\theta_{i,f} =
+\begin{cases}
+\min\left(1,\, \dfrac{\phi_i^{\max}-\phi_i}{\phi_{f,i}-\phi_i}\right) & \text{si } \phi_{f,i}-\phi_i>0\\[10pt]
+\min\left(1,\, \dfrac{\phi_i^{\min}-\phi_i}{\phi_{f,i}-\phi_i}\right) & \text{si } \phi_{f,i}-\phi_i<0\\[10pt]
+1 & \text{si } \phi_{f,i}-\phi_i=0
+\end{cases}
+\]
+avec $\phi_i^{\max} = \max(\phi_i, \max_{j\in\mathcal{N}(i)}\phi_j)$ et $\phi_i^{\min} = \min(\phi_i, \min_{j\in\mathcal{N}(i)}\phi_j)$.
+
+\bigskip
+
+\textbf{Usage de $\alpha_i$.} Rappelons que $\phi$ n'est pas un flux : c'est l'inconnue scalaire de l'équation de dérive-diffusion résolue par le solveur,
+\[
+\frac{\partial \phi}{\partial t} + \vec\nabla\cdot(\vec U\,\phi) = \vec\nabla\cdot(D\,\vec\nabla\phi) + Q
+\]
+(une concentration, une température, \ldots). Une fois calculé, $\alpha_i$ n'est donc pas une fin en soi : il sert à corriger la reconstruction $\phi_{f,i}$ de cette inconnue, pour obtenir la valeur \emph{effectivement utilisée} lors du calcul du flux \emph{advectif} à travers la face $f$,
+\[
+\phi_{f,i}^{\text{lim}} = \phi_i + \alpha_i \left(\vec{\nabla}\phi_i \cdot \vec{r}_{i \to f}\right), \qquad
+F_f = (\vec U \cdot \vec n)\, \phi_{f,i}^{\text{lim}}\, \ell_f
+\]
+où $\vec n$ est la normale à la face et $\ell_f$ sa longueur : c'est bien $\phi_{f,i}^{\text{lim}}$, la valeur de l'inconnue à la face, qui entre dans le flux $F_f$.
+C'est cette valeur limitée $\phi_{f,i}^{\text{lim}}$, et non $\phi_{f,i}$, qui intervient dans le terme correcteur explicite de la méthode de correction différée (\textit{deferred correction}) : la matrice implicite du système linéaire reste bâtie sur le schéma amont d'ordre 1, et seule la correction au second membre (le terme $F_f^{(2)}(\phi^n)-F_f^{(1)}(\phi^n)$) exploite $\alpha_i$ pour retrouver la précision d'ordre 2 là où c'est monotone, et retomber sur l'ordre 1 ($\alpha_i=0 \Rightarrow \phi_{f,i}^{\text{lim}}=\phi_i$) là où une reconstruction linéaire créerait un extremum non physique.
+
+\section{Exercice}
+On se place en \textbf{1D}, sur une grille \textbf{régulière de pas $h$} : les valeurs de $\phi$ sont échantillonnées aux noeuds (centres de cellules) $x_{i-1}$, $x_i$, $x_{i+1}$, équidistants de $h$. La cellule $i$ possède donc deux faces, situées respectivement à $-h/2$ et $+h/2$ de son centre.
+
+\begin{center}
+\begin{tikzpicture}[scale=1]
+\draw[thick] (-3,0) -- (3,0);
+\foreach \x/\lbl in {-2/i-1, 0/i, 2/i+1} {
+  \draw[thick] (\x,0.1) -- (\x,-0.1);
+  \node[below] at (\x,-0.15) {$x_{\lbl}$};
+}
+\foreach \x in {-1,1} {
+  \draw[dashed] (\x,0.25) -- (\x,-0.25);
+}
+\node[above] at (-1,0.25) {face gauche};
+\node[above] at (1,0.25) {face droite};
+\end{tikzpicture}
+\end{center}
+
+Le gradient de Green-Gauss se réduit, sur cette grille régulière, à la différence centrée classique :
+\[
+\nabla\phi_i = \frac{\phi_{i+1}-\phi_{i-1}}{2h}
+\]
+
+\section{Énoncé}
+
+\subsection*{Cas 1}
+
+On donne :
+\[
+\phi_{i-1} = 2, \qquad \phi_i = 4, \qquad \phi_{i+1} = 0
+\]
+
+\begin{enumerate}
+\item Calculer $\phi_i^{\max}$ et $\phi_i^{\min}$.
+\item Calculer le gradient $\nabla\phi_i$.
+\item Calculer les valeurs reconstruites non limitées $\phi_{f,i}$ aux deux faces de la cellule $i$.
+\item En déduire $\theta_{i,f}$ pour chaque face, puis $\alpha_i$.
+\item Commenter le résultat obtenu du point de vue de la propriété LED (\textit{Local Extremum Diminishing}).
+\end{enumerate}
+
+\subsection*{Cas 2}
+
+On reprend les mêmes valeurs, à l'exception de $\phi_{i-1}$ que l'on remplace par $\phi_{i-1}=4$ :
+\[
+\phi_{i-1} = 4, \qquad \phi_i = 4, \qquad \phi_{i+1} = 0
+\]
+
+Reprendre les mêmes questions que pour le Cas 1, et comparer le résultat obtenu à celui du Cas 1.
+
+\subsection*{Cas 3}
+
+On reprend à nouveau les mêmes valeurs pour $\phi_i$ et $\phi_{i+1}$, mais avec $\phi_{i-1}=8$ :
+\[
+\phi_{i-1} = 8, \qquad \phi_i = 4, \qquad \phi_{i+1} = 0
+\]
+
+Reprendre les mêmes questions que pour le Cas 1, et comparer le résultat obtenu aux Cas 1 et 2.
+
+\newpage
+\section{Correction}
+
+\subsection*{Cas 1 : $\phi_{i-1}=2,\ \phi_i=4,\ \phi_{i+1}=0$}
+
+\begin{correction}
+\textbf{1. Bornes locales.}
+\[
+\phi_i^{\max} = \max(4,2,0) = 4, \qquad \phi_i^{\min} = \min(4,2,0) = 0
+\]
+
+\textbf{2. Gradient.}
+\[
+\nabla\phi_i = \frac{\phi_{i+1}-\phi_{i-1}}{2h} = \frac{0-2}{2h} = -\frac{1}{h}
+\]
+
+\textbf{3. Valeurs reconstruites non limitées} (avec $\vec r_{i\to f}=\pm h/2$) :
+\begin{align*}
+\phi_{f,\text{droite}} &= \phi_i + \nabla\phi_i \cdot \left(\frac{h}{2}\right) = 4 - \frac12 = 3.5\\
+\phi_{f,\text{gauche}} &= \phi_i + \nabla\phi_i \cdot \left(-\frac{h}{2}\right) = 4 + \frac12 = 4.5
+\end{align*}
+
+\textbf{4. Facteurs $\theta_{i,f}$.}
+
+Face droite : $\phi_{f,i}-\phi_i = 3.5-4 = -0.5 < 0$
+\[
+\theta_{i,\text{droite}} = \min\left(1,\, \frac{\phi_i^{\min}-\phi_i}{-0.5}\right) = \min\left(1,\, \frac{0-4}{-0.5}\right) = \min(1,\,8) = 1
+\]
+
+Face gauche : $\phi_{f,i}-\phi_i = 4.5-4 = 0.5 > 0$
+\[
+\theta_{i,\text{gauche}} = \min\left(1,\, \frac{\phi_i^{\max}-\phi_i}{0.5}\right) = \min\left(1,\, \frac{4-4}{0.5}\right) = \min(1,\,0) = 0
+\]
+
+\[
+\boxed{\alpha_i = \min(\theta_{i,\text{droite}},\,\theta_{i,\text{gauche}}) = \min(1,\,0) = 0}
+\]
+
+\textbf{5. Commentaire.} $\phi_i=4$ est déjà le maximum local parmi $\{\phi_{i-1},\phi_i,\phi_{i+1}\}$. Le gradient centré, non nul, pousse la reconstruction à la face gauche \emph{au-delà} de $\phi_i^{\max}$ ($4.5>4$), ce qui créerait un nouvel extremum local et violerait la propriété LED. Le limiteur coupe donc entièrement la pente ($\alpha_i=0$) : le schéma retombe localement à l'ordre 1 (upwind pur).
+
+\textbf{6. Valeur effectivement utilisée dans le flux.} Avec $\alpha_i=0$, la reconstruction limitée aux deux faces vaut simplement
+\[
+\phi_{f,\text{droite}}^{\text{lim}} = 4 + 0\cdot(-0.5) = 4, \qquad \phi_{f,\text{gauche}}^{\text{lim}} = 4 + 0\cdot(0.5) = 4
+\]
+c'est-à-dire $\phi_i$ lui-même : le terme correcteur explicite de la correction différée est nul pour cette cellule, et le flux à travers ses deux faces est calculé exactement comme le ferait un schéma amont d'ordre 1.
+\end{correction}
+
+\subsection*{Cas 2 : $\phi_{i-1}=4,\ \phi_i=4,\ \phi_{i+1}=0$}
+
+\begin{correction}
+\textbf{1. Bornes locales.}
+\[
+\phi_i^{\max} = \max(4,4,0) = 4, \qquad \phi_i^{\min} = \min(4,4,0) = 0
+\]
+
+\textbf{2. Gradient.}
+\[
+\nabla\phi_i = \frac{\phi_{i+1}-\phi_{i-1}}{2h} = \frac{0-4}{2h} = -\frac{2}{h}
+\]
+
+\textbf{3. Valeurs reconstruites non limitées.}
+\begin{align*}
+\phi_{f,\text{droite}} &= 4 + \left(-\frac{2}{h}\right)\left(\frac{h}{2}\right) = 4 - 1 = 3\\
+\phi_{f,\text{gauche}} &= 4 + \left(-\frac{2}{h}\right)\left(-\frac{h}{2}\right) = 4 + 1 = 5
+\end{align*}
+
+\textbf{4. Facteurs $\theta_{i,f}$.}
+
+Face droite : $\phi_{f,i}-\phi_i = 3-4 = -1 < 0$
+\[
+\theta_{i,\text{droite}} = \min\left(1,\, \frac{0-4}{-1}\right) = \min(1,\,4) = 1
+\]
+
+Face gauche : $\phi_{f,i}-\phi_i = 5-4 = 1 > 0$
+\[
+\theta_{i,\text{gauche}} = \min\left(1,\, \frac{4-4}{1}\right) = \min(1,\,0) = 0
+\]
+
+\[
+\boxed{\alpha_i = \min(1,\,0) = 0}
+\]
+
+\textbf{5. Comparaison avec le Cas 1.} On obtient de nouveau $\alpha_i=0$, mais le mécanisme diffère légèrement : ici $\phi_{i-1}=\phi_i=4$ forme un \emph{plateau} local à la valeur maximale. Le gradient centré, plus fort qu'au Cas 1 ($-2/h$ contre $-1/h$, car l'écart avec $\phi_{i+1}$ est réparti sur le même $2h$ mais désormais entièrement porté par la différence à droite), fait déborder la reconstruction à la face gauche jusqu'à $5$, largement au-dessus de $\phi_i^{\max}=4$. Le limiteur agit donc de la même façon pour préserver la monotonie au voisinage d'un plateau que pour préserver un extremum isolé : dans les deux cas, dès qu'une seule face menace de dépasser $\phi_i^{\max}$ ou $\phi_i^{\min}$, $\alpha_i$ est ramené à $0$ pour l'ensemble de la cellule (le min est pris sur \emph{toutes} les faces).
+
+\textbf{6. Valeur effectivement utilisée dans le flux.} Comme au Cas 1, $\alpha_i=0$ annule la correction :
+\[
+\phi_{f,\text{droite}}^{\text{lim}} = 4 + 0\cdot(-1) = 4, \qquad \phi_{f,\text{gauche}}^{\text{lim}} = 4 + 0\cdot(1) = 4
+\]
+Malgré un gradient deux fois plus fort qu'au Cas 1, la valeur finalement transportée par le schéma est identique ($\phi_i=4$ aux deux faces) : c'est bien $\alpha_i$, et non l'amplitude du gradient, qui détermine in fine la contribution au flux.
+\end{correction}
+
+\subsection*{Cas 3 : $\phi_{i-1}=8,\ \phi_i=4,\ \phi_{i+1}=0$}
+
+\begin{correction}
+\textbf{1. Bornes locales.}
+\[
+\phi_i^{\max} = \max(4,8,0) = 8, \qquad \phi_i^{\min} = \min(4,8,0) = 0
+\]
+
+\textbf{2. Gradient.}
+\[
+\nabla\phi_i = \frac{\phi_{i+1}-\phi_{i-1}}{2h} = \frac{0-8}{2h} = -\frac{4}{h}
+\]
+
+\textbf{3. Valeurs reconstruites non limitées.}
+\begin{align*}
+\phi_{f,\text{droite}} &= 4 + \left(-\frac{4}{h}\right)\left(\frac{h}{2}\right) = 4 - 2 = 2\\
+\phi_{f,\text{gauche}} &= 4 + \left(-\frac{4}{h}\right)\left(-\frac{h}{2}\right) = 4 + 2 = 6
+\end{align*}
+
+\textbf{4. Facteurs $\theta_{i,f}$.}
+
+Face droite : $\phi_{f,i}-\phi_i = 2-4 = -2 < 0$
+\[
+\theta_{i,\text{droite}} = \min\left(1,\, \frac{\phi_i^{\min}-\phi_i}{-2}\right) = \min\left(1,\, \frac{0-4}{-2}\right) = \min(1,\,2) = 1
+\]
+
+Face gauche : $\phi_{f,i}-\phi_i = 6-4 = 2 > 0$
+\[
+\theta_{i,\text{gauche}} = \min\left(1,\, \frac{\phi_i^{\max}-\phi_i}{2}\right) = \min\left(1,\, \frac{8-4}{2}\right) = \min(1,\,2) = 1
+\]
+
+\[
+\boxed{\alpha_i = \min(1,\,1) = 1}
+\]
+
+\textbf{5. Comparaison avec les Cas 1 et 2.} Contrairement aux deux cas précédents, $\alpha_i=1$ : \textbf{aucune limitation n'est appliquée}. La raison est structurelle : la suite $\phi_{i-1}=8,\ \phi_i=4,\ \phi_{i+1}=0$ est \emph{strictement monotone}, donc $\phi_i$ n'est ni un maximum ni un minimum local, il est strictement encadré par $\phi_i^{\min}=0$ et $\phi_i^{\max}=8$. La reconstruction non limitée reste, aux deux faces, à l'intérieur de cet intervalle ($2$ et $6$ appartiennent bien à $[0,8]$) : elle ne peut donc créer aucun nouvel extremum, et le limiteur n'a pas besoin d'intervenir. C'est exactement le cas de figure pour lequel Barth-Jespersen préserve la précision d'ordre 2 tout en garantissant la propriété LED.
+
+\textbf{6. Valeur effectivement utilisée dans le flux.} Avec $\alpha_i=1$, la reconstruction limitée coïncide avec la reconstruction non limitée :
+\[
+\phi_{f,\text{droite}}^{\text{lim}} = 4 + 1\cdot(-2) = 2, \qquad \phi_{f,\text{gauche}}^{\text{lim}} = 4 + 1\cdot(2) = 6
+\]
+Le terme correcteur explicite de la correction différée est donc pleinement actif pour cette cellule : le schéma retrouve localement la précision spatiale d'ordre 2 (MUSCL), sans compromis sur la monotonie.
+\end{correction}
+
+\end{document}
