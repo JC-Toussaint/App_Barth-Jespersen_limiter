@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Démonstrateur Limiteur de Pente 2D / 3D — Barth-Jespersen</title>
+  <!-- Chargement de Three.js et de ses contrôles d'orbite -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; margin: 0; padding: 15px; background-color: #f4f4f9; }
+    .container { display: flex; gap: 15px; max-width: 1400px; margin: 0 auto; }
+    .left-panel { flex: 1; background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+    .right-panel { flex: 1.2; background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); display: flex; flex-direction: column; }
+    select { width: 100%; font-size: 13px; font-weight: bold; padding: 6px; margin-bottom: 8px; }
+    .instruction { background-color: #e0f2fe; color: #0369a1; font-size: 11px; font-weight: bold; padding: 6px; border: 1px solid #bae6fd; border-radius: 4px; margin-bottom: 8px; text-align: center; }
+    canvas { background-color: #ffffff; border: 1px solid #ccc; display: block; cursor: pointer; }
+    #canvas2D { margin: 0 auto 10px auto; }
+    .results-box { border: 1px solid #ccc; border-radius: 4px; padding: 10px; background: #fafafa; }
+    .results-box h3 { margin-top: 0; font-size: 13px; color: #333; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; }
+    .full-width { grid-column: 1 / -1; }
+    .faces-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; font-size: 11px; margin-top: 5px; }
+    .lim { color: red; font-weight: bold; }
+    .unlim { color: #888; }
+    .ok { color: green; font-weight: bold; }
+    #canvas3D-container { width: 100%; height: 420px; position: relative; background: #ffffff; border: 1px solid #ccc; }
+    .ctrl-3d { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 12px; font-weight: bold; }
+    .ctrl-3d input { width: 60px; padding: 3px; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <!-- PANNEAU 2D -->
+  <div class="left-panel">
+    <select id="geometrySelect">
+      <option value="0">Cellule carrée (4 voisins jointifs - N=4)</option>
+      <option value="1">Cellule triangulaire (3 voisins jointifs - N=3)</option>
+      <option value="2">Cellule hexagonale (6 voisins jointifs - N=6)</option>
+    </select>
+    
+    <div class="instruction">
+      Cliquez directement sur une cellule voisine (en bleu) pour modifier sa valeur φ.
+    </div>
+
+    <canvas id="canvas2D" width="400" height="300"></canvas>
+
+    <div class="results-box">
+      <h3>Résultats du calcul (Cellule centrale φ₀ = 0.00)</h3>
+      <div class="grid">
+        <div id="lblMinMax"></div>
+        <div id="lblGrad"></div>
+        <div id="lblAlpha" class="full-width"></div>
+      </div>
+      <p style="font-size: 12px; font-weight: bold; margin: 8px 0 4px 0;">Valeurs aux faces φ_f :</p>
+      <div id="facesContainer" class="faces-grid"></div>
+    </div>
+  </div>
+
+  <!-- PANNEAU 3D -->
+  <div class="right-panel">
+    <div id="canvas3D-container"></div>
+    <div class="ctrl-3d">
+      <label for="spinScaleZ">Échelle Oz :</label>
+      <input type="number" id="spinScaleZ" value="1.0" min="0.1" max="10.0" step="0.1"> x
+    </div>
+  </div>
+</div>
+
+<script>
+// --- ÉTATS GLOBAUX DE L'APPLICATION ---
+let geomMode = 0; // 0: Carre, 1: Triangle, 2: Hexagone
+let selectedNeighbor = -1;
+const phiCenter = 0.0;
+let zScale = 1.0;
+
+const neighborsData = {
+  0: [1.0, 0.0, -5.0, -6.0],
+  1: [1.0, -5.0, -6.0],
+  2: [1.0, 0.0, -5.0, -6.0, -5.0, 0.0]
+};
+
+function getAngles(mode) {
+  if (mode === 0) return [0, 90, 180, 270];
+  if (mode === 1) return [90, 210, 330];
+  return [0, 60, 120, 180, 240, 300];
+}
+
+// --- PARTIE 2D (CANVAS HTML5) ---
+const canvas2D = document.getElementById('canvas2D');
+const ctx2D = canvas2D.getContext('2d');
+
+function getPolygonPoints(cx, cy, radius, mode, isPointingUp = false) {
+  const points = [];
+  let baseAngles = [];
+  if (mode === 0) baseAngles = [45, 135, 225, 315];
+  else if (mode === 1) baseAngles = isPointingUp ? [-90, 30, 150] : [90, 210, 330];
+  else baseAngles = [30, 90, 150, 210, 270, 330];
+
+  for (let deg of baseAngles) {
+    const rad = deg * Math.PI / 180;
+    points.push({ x: cx + radius * Math.cos(rad), y: cy + radius * Math.sin(rad) });
+  }
+  return points;
+}
+
+function isPointInPolygon(px, py, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x, yi = polygon[i].y;
+    const xj = polygon[j].x, yj = polygon[j].y;
+    const intersect = ((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function drawCell2D(poly, cx, cy, fillColor, label, isSelected) {
+  ctx2D.beginPath();
+  ctx2D.moveTo(poly[0].x, poly[0].y);
+  for (let i = 1; i < poly.length; i++) ctx2D.lineTo(poly[i].x, poly[i].y);
+  ctx2D.closePath();
+
+  ctx2D.fillStyle = fillColor;
+  ctx2D.fill();
+  ctx2D.strokeStyle = isSelected ? '#0066cc' : '#000000';
+  ctx2D.lineWidth = isSelected ? 3.5 : 2;
+  ctx2D.stroke();
+
+  ctx2D.fillStyle = '#000000';
+  ctx2D.font = 'bold 12px Arial';
+  ctx2D.textAlign = 'center';
+  ctx2D.textBaseline = 'middle';
+  ctx2D.fillText(label.toFixed(2), cx, cy);
+}
+
+function draw2D(unlim, lim) {
+  ctx2D.clearRect(0, 0, canvas2D.width, canvas2D.height);
+  const cx = canvas2D.width / 2;
+  const cy = canvas2D.height / 2;
+  const angles = getAngles(geomMode);
+  const phiNeighbors = neighborsData[geomMode];
+
+  let r, d, labelDist;
+  if (geomMode === 0) { r = Math.min(canvas2D.width, canvas2D.height) / 4.8; d = r * Math.SQRT2; labelDist = r * 0.5; }
+  else if (geomMode === 1) { r = Math.min(canvas2D.width, canvas2D.height) / 4.5; d = r; labelDist = r * 0.35; }
+  else { r = Math.min(canvas2D.width, canvas2D.height) / 5.5; d = r * Math.sqrt(3); labelDist = r * 0.68; }
+
+  for (let i = 0; i < angles.length; i++) {
+    const rad = angles[i] * Math.PI / 180;
+    const nx = cx + d * Math.cos(rad);
+    const ny = cy + d * Math.sin(rad);
+    const poly = getPolygonPoints(nx, ny, r, geomMode, false);
+    drawCell2D(poly, nx, ny, '#e1eeff', phiNeighbors[i], i === selectedNeighbor);
+  }
+
+  const centerPoly = getPolygonPoints(cx, cy, r, geomMode, geomMode === 1);
+  drawCell2D(centerPoly, cx, cy, '#fff3cd', phiCenter, false);
+
+  // Labels aux faces
+  for (let i = 0; i < angles.length; i++) {
+    const rad = angles[i] * Math.PI / 180;
+    const fx = cx + labelDist * Math.cos(rad);
+    const fy = cy + labelDist * Math.sin(rad);
+    const isDifferent = Math.abs(lim[i] - unlim[i]) > 1e-4;
+    ctx2D.fillStyle = isDifferent ? 'rgb(220, 0, 0)' : 'rgb(0, 120, 0)';
+    ctx2D.font = isDifferent ? 'bold 11px Arial' : '10px Arial';
+    ctx2D.textAlign = 'center';
+    ctx2D.textBaseline = 'middle';
+    ctx2D.fillText(lim[i].toFixed(2), fx, fy);
+  }
+}
+
+// --- PARTIE 3D (THREE.JS) ---
+const container3D = document.getElementById('canvas3D-container');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xffffff);
+
+const camera = new THREE.PerspectiveCamera(45, container3D.clientWidth / container3D.clientHeight, 0.1, 1000);
+camera.position.set(3, -4, 3);
+camera.up.set(0, 0, 1); // Définir l'axe Z vers le haut comme dans PyVista
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(container3D.clientWidth, container3D.clientHeight);
+container3D.appendChild(renderer.domElement);
+
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+scene.add(ambientLight);
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.5);
+dirLight.position.set(5, -5, 10);
+scene.add(dirLight);
+
+// Repère dynamique de la scène 3D
+let dynamic3DGroup = new THREE.Group();
+scene.add(dynamic3DGroup);
+
+function createPlaneMesh(zFunction, colorStr, opacityVal) {
+  const size = 3.0;
+  const segments = 20;
+  const geometry = new THREE.PlaneGeometry(size, size, segments, segments);
+  const pos = geometry.attributes.position;
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    pos.setZ(i, zFunction(x, y));
+  }
+  geometry.computeVertexNormals();
+
+  const material = new THREE.MeshLambertMaterial({
+    color: new THREE.Color(colorStr),
+    transparent: true,
+    opacity: opacityVal,
+    side: THREE.DoubleSide,
+    wireframe: false
+  });
+
+  const mesh = new THREE.Mesh(geometry, material);
+  const wireframe = new THREE.LineSegments(
+    new THREE.WireframeGeometry(geometry),
+    new THREE.LineBasicMaterial({ color: colorStr, transparent: true, opacity: opacityVal + 0.2 })
+  );
+  mesh.add(wireframe);
+  return mesh;
+}
+
+function update3DScene(phi_0, phiNeighbors, gradX, gradY, alpha0) {
+  // Nettoyage de l'ancien groupe 3D
+  scene.remove(dynamic3DGroup);
+  dynamic3DGroup = new THREE.Group();
+
+  const angles = getAngles(geomMode);
+  const N = phiNeighbors.length;
+
+  const centers = [{ x: 0, y: 0, phi: phi_0, isCenter: true }];
+  for (let k = 0; k < N; k++) {
+    const rad = angles[k] * Math.PI / 180;
+    centers.push({ x: Math.cos(rad), y: Math.sin(rad), phi: phiNeighbors[k], isCenter: false });
+  }
+
+  // 1. Plan de base z=0
+  const basePlane = createPlaneMesh(() => 0, '#cccccc', 0.35);
+  dynamic3DGroup.add(basePlane);
+
+  // 2. Disques au sol et bâtons
+  centers.forEach(c => {
+    // Disque au sol
+    const discGeo = new THREE.RingGeometry(0, 0.25, 32);
+    const discMat = new THREE.MeshBasicMaterial({ color: 0xbbbbbb, side: THREE.DoubleSide, transparent: true, opacity: 0.5 });
+    const disc = new THREE.Mesh(discGeo, discMat);
+    disc.position.set(c.x, c.y, 0);
+    dynamic3DGroup.add(disc);
+
+    // Bâton (Cylindre)
+    const scaledZ = c.phi * zScale;
+    const colorHex = c.isCenter ? 0xd97706 : 0x0284c7;
+    const height = Math.abs(scaledZ) < 0.02 ? 0.02 : Math.abs(scaledZ);
+    
+    const cylGeo = new THREE.CylinderGeometry(0.03, 0.03, height, 16);
+    // Orienté le cylindre le long de l'axe Z
+    cylGeo.rotateX(Math.PI / 2);
+    
+    const cylMat = new THREE.MeshPhongMaterial({ color: colorHex });
+    const cyl = new THREE.Mesh(cylGeo, cylMat);
+    cyl.position.set(c.x, c.y, scaledZ / 2);
+    dynamic3DGroup.add(cyl);
+
+    // Sphère au sommet
+    const sphereGeo = new THREE.SphereGeometry(0.06, 16, 16);
+    const sphere = new THREE.Mesh(sphereGeo, cylMat);
+    sphere.position.set(c.x, c.y, scaledZ);
+    dynamic3DGroup.add(sphere);
+  });
+
+  // 3. Plan du Gradient non limité
+  const planeUnlim = createPlaneMesh((x, y) => (phi_0 + gradX * x + gradY * y) * zScale, '#0284c7', 0.35);
+  dynamic3DGroup.add(planeUnlim);
+
+  // 4. Plan du Gradient limité (Barth-Jespersen)
+  const planeLim = createPlaneMesh((x, y) => (phi_0 + alpha0 * (gradX * x + gradY * y)) * zScale, '#dc2626', 0.45);
+  dynamic3DGroup.add(planeLim);
+
+  scene.add(dynamic3DGroup);
+}
+
+// --- MOTEUR DE CALCUL & INTERACTION ---
+function compute() {
+  const phiNeighbors = neighborsData[geomMode];
+  const N = phiNeighbors.length;
+  const angles = getAngles(geomMode);
+
+  const allVals = [phiCenter, ...phiNeighbors];
+  const phiMin = Math.min(...allVals);
+  const phiMax = Math.max(...allVals);
+
+  let sumX = 0, sumY = 0;
+  for (let k = 0; k < N; k++) {
+    const rad = angles[k] * Math.PI / 180;
+    sumX += phiNeighbors[k] * Math.cos(rad);
+    sumY += phiNeighbors[k] * Math.sin(rad);
+  }
+  const gradX = (2.0 / N) * sumX;
+  const gradY = (2.0 / N) * sumY;
+
+  const phiFacesUnlim = [];
+  const thetaK = [];
+
+  for (let k = 0; k < N; k++) {
+    const rad = angles[k] * Math.PI / 180;
+    const rx = 0.5 * Math.cos(rad);
+    const ry = 0.5 * Math.sin(rad);
+
+    const deltaPhi = gradX * rx + gradY * ry;
+    const phiF = phiCenter + deltaPhi;
+    phiFacesUnlim.push(phiF);
+
+    let th = 1.0;
+    if (deltaPhi > 1e-12) th = Math.min(1.0, (phiMax - phiCenter) / deltaPhi);
+    else if (deltaPhi < -1e-12) th = Math.min(1.0, (phiMin - phiCenter) / deltaPhi);
+    thetaK.push(th);
+  }
+
+  const alpha0 = Math.min(...thetaK);
+  const phiFacesLim = phiFacesUnlim.map(f => phiCenter + alpha0 * (f - phiCenter));
+
+  // Mises à jour des éléments textuels
+  document.getElementById('lblMinMax').innerHTML = `<b>min(φ)</b> = ${phiMin.toFixed(2)} &nbsp;&nbsp;|&nbsp;&nbsp; <b>max(φ)</b> = ${phiMax.toFixed(2)}`;
+  document.getElementById('lblGrad').innerHTML = `<b>∇φ₀</b> = (∂x = ${gradX.toFixed(4)}, ∂y = ${gradY.toFixed(4)})`;
+  const alphaColor = alpha0 < 0.999 ? 'red' : 'green';
+  document.getElementById('lblAlpha').innerHTML = `<b>α₀ (Limiteur Barth-Jespersen)</b> = <span style="color:${alphaColor}; font-size:14px; font-weight:bold;">${alpha0.toFixed(4)}</span>`;
+
+  const container = document.getElementById('facesContainer');
+  container.innerHTML = '';
+  for (let k = 0; k < angles.length; k++) {
+    const isLimited = Math.abs(phiFacesLim[k] - phiFacesUnlim[k]) > 1e-4;
+    const div = document.createElement('div');
+    div.innerHTML = isLimited 
+      ? `Face ${k+1} (${angles[k]}°) : <span class="lim">φ_lim = ${phiFacesLim[k].toFixed(3)}</span> <span class="unlim">(${phiFacesUnlim[k].toFixed(3)})</span>`
+      : `Face ${k+1} (${angles[k]}°) : <span class="ok">φ_lim = ${phiFacesLim[k].toFixed(3)}</span> (identique)`;
+    container.appendChild(div);
+  }
+
+  draw2D(phiFacesUnlim, phiFacesLim);
+  update3DScene(phiCenter, phiNeighbors, gradX, gradY, alpha0);
+}
+
+// Événements d'interaction
+canvas2D.addEventListener('click', (e) => {
+  const rect = canvas2D.getBoundingClientRect();
+  const clickX = e.clientX - rect.left;
+  const clickY = e.clientY - rect.top;
+
+  const cx = canvas2D.width / 2;
+  const cy = canvas2D.height / 2;
+  const angles = getAngles(geomMode);
+
+  let r, d;
+  if (geomMode === 0) { r = Math.min(canvas2D.width, canvas2D.height) / 4.8; d = r * Math.SQRT2; }
+  else if (geomMode === 1) { r = Math.min(canvas2D.width, canvas2D.height) / 4.5; d = r; }
+  else { r = Math.min(canvas2D.width, canvas2D.height) / 5.5; d = r * Math.sqrt(3); }
+
+  for (let i = 0; i < angles.length; i++) {
+    const rad = angles[i] * Math.PI / 180;
+    const nx = cx + d * Math.cos(rad);
+    const ny = cy + d * Math.sin(rad);
+    const poly = getPolygonPoints(nx, ny, r, geomMode, false);
+
+    if (isPointInPolygon(clickX, clickY, poly)) {
+      selectedNeighbor = i;
+      compute();
+      setTimeout(() => {
+        const val = prompt(`Entrez la valeur de φ pour le Voisin ${i+1} (${angles[i]}°) :`, neighborsData[geomMode][i]);
+        if (val !== null && !isNaN(parseFloat(val))) {
+          neighborsData[geomMode][i] = parseFloat(val);
+        }
+        compute();
+      }, 10);
+      break;
+    }
+  }
+});
+
+document.getElementById('geometrySelect').addEventListener('change', (e) => {
+  geomMode = parseInt(e.target.value);
+  selectedNeighbor = -1;
+  compute();
+});
+
+document.getElementById('spinScaleZ').addEventListener('input', (e) => {
+  const val = parseFloat(e.target.value);
+  if (!isNaN(val) && val > 0) {
+    zScale = val;
+    compute();
+  }
+});
+
+// Boucle d'animation Three.js
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+// Initialisation au chargement
+compute();
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = container3D.clientWidth / container3D.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(container3D.clientWidth, container3D.clientHeight);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Démonstrateur Limiteur de Pente 2D — Barth-Jespersen</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; background-color: #f4f4f9; }
+    .container { max-width: 800px; margin: 0 auto; background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+    select { width: 100%; font-size: 13px; font-weight: bold; padding: 6px; margin-bottom: 15px; }
+    canvas { background-color: #ffffff; border: 1px solid #ccc; display: block; margin: 0 auto 15px auto; cursor: pointer; }
+    .results-box { border: 1px solid #ccc; border-radius: 4px; padding: 15px; background: #fafafa; }
+    .results-box h3 { margin-top: 0; font-size: 13px; color: #333; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px; }
+    .full-width { grid-column: 1 / -1; }
+    .faces-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; font-size: 11px; margin-top: 5px; }
+    .lim { color: red; font-weight: bold; }
+    .unlim { color: #888; }
+    .ok { color: green; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <select id="geometrySelect">
+    <option value="0">Cellule carrée (4 voisins jointifs - N=4)</option>
+    <option value="1">Cellule triangulaire (3 voisins jointifs - N=3)</option>
+    <option value="2">Cellule hexagonale (6 voisins jointifs - N=6)</option>
+  </select>
+
+  <canvas id="canvas" width="600" height="400"></canvas>
+
+  <div class="results-box">
+    <h3>Résultats du calcul (Cellule centrale φ₀ = 0.00)</h3>
+    <div class="grid">
+      <div id="lblMinMax"></div>
+      <div id="lblGrad"></div>
+      <div id="lblAlpha" class="full-width"></div>
+    </div>
+    <p style="font-size: 12px; font-weight: bold; margin: 10px 0 5px 0;">
+      Valeurs aux faces φ_f (cliquez sur une cellule voisine pour la modifier) :
+    </p>
+    <div id="facesContainer" class="faces-grid"></div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const select = document.getElementById('geometrySelect');
+
+let geomMode = 0; // 0: Square, 1: Triangle, 2: Hexagon
+let selectedNeighbor = -1;
+const phiCenter = 0.0;
+
+const neighborsData = {
+  0: [1.0, 0.0, -5.0, -6.0],
+  1: [1.0, -5.0, -6.0],
+  2: [1.0, 0.0, -5.0, -6.0, -5.0, 0.0]
+};
+
+function getAngles(mode) {
+  if (mode === 0) return [0, 90, 180, 270];
+  if (mode === 1) return [90, 210, 330];
+  return [0, 60, 120, 180, 240, 300];
+}
+
+function getPolygonPoints(cx, cy, radius, mode, isPointingUp = false) {
+  const points = [];
+  let baseAngles = [];
+  
+  if (mode === 0) {
+    baseAngles = [45, 135, 225, 315];
+  } else if (mode === 1) {
+    baseAngles = isPointingUp ? [-90, 30, 150] : [90, 210, 330];
+  } else {
+    baseAngles = [30, 90, 150, 210, 270, 330];
+  }
+
+  for (let deg of baseAngles) {
+    const rad = deg * Math.PI / 180;
+    points.push({ x: cx + radius * Math.cos(rad), y: cy + radius * Math.sin(rad) });
+  }
+  return points;
+}
+
+function isPointInPolygon(px, py, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x, yi = polygon[i].y;
+    const xj = polygon[j].x, yj = polygon[j].y;
+    const intersect = ((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function compute() {
+  const phiNeighbors = neighborsData[geomMode];
+  const N = phiNeighbors.length;
+  const angles = getAngles(geomMode);
+
+  const allVals = [phiCenter, ...phiNeighbors];
+  const phiMin = Math.min(...allVals);
+  const phiMax = Math.max(...allVals);
+
+  let sumX = 0, sumY = 0;
+  for (let k = 0; k < N; k++) {
+    const rad = angles[k] * Math.PI / 180;
+    sumX += phiNeighbors[k] * Math.cos(rad);
+    sumY += phiNeighbors[k] * Math.sin(rad);
+  }
+  const gradX = (2.0 / N) * sumX;
+  const gradY = (2.0 / N) * sumY;
+
+  const phiFacesUnlim = [];
+  const thetaK = [];
+
+  for (let k = 0; k < N; k++) {
+    const rad = angles[k] * Math.PI / 180;
+    const rx = 0.5 * Math.cos(rad);
+    const ry = 0.5 * Math.sin(rad);
+
+    const deltaPhi = gradX * rx + gradY * ry;
+    const phiF = phiCenter + deltaPhi;
+    phiFacesUnlim.push(phiF);
+
+    let th = 1.0;
+    if (deltaPhi > 1e-12) {
+      th = Math.min(1.0, (phiMax - phiCenter) / deltaPhi);
+    } else if (deltaPhi < -1e-12) {
+      th = Math.min(1.0, (phiMin - phiCenter) / deltaPhi);
+    }
+    thetaK.push(th);
+  }
+
+  const alpha0 = Math.min(...thetaK);
+  const phiFacesLim = phiFacesUnlim.map(f => phiCenter + alpha0 * (f - phiCenter));
+
+  updateUI(phiMin, phiMax, gradX, gradY, alpha0, phiFacesUnlim, phiFacesLim, angles);
+  drawCanvas(phiFacesUnlim, phiFacesLim);
+}
+
+function updateUI(min, max, gx, gy, alpha, unlim, lim, angles) {
+  document.getElementById('lblMinMax').innerHTML = `<b>min(φ)</b> = ${min.toFixed(2)} &nbsp;&nbsp;|&nbsp;&nbsp; <b>max(φ)</b> = ${max.toFixed(2)}`;
+  document.getElementById('lblGrad').innerHTML = `<b>∇φ₀</b> = (∂x = ${gx.toFixed(4)}, ∂y = ${gy.toFixed(4)})`;
+
+  const alphaColor = alpha < 0.999 ? 'red' : 'green';
+  document.getElementById('lblAlpha').innerHTML = `<b>α₀ (Limiteur Barth-Jespersen)</b> = <span style="color:${alphaColor}; font-size:14px; font-weight:bold;">${alpha.toFixed(4)}</span>`;
+
+  const container = document.getElementById('facesContainer');
+  container.innerHTML = '';
+
+  for (let k = 0; k < angles.length; k++) {
+    const isLimited = Math.abs(lim[k] - unlim[k]) > 1e-4;
+    const div = document.createElement('div');
+    if (isLimited) {
+      div.innerHTML = `Face ${k+1} (${angles[k]}°) : <span class="lim">φ_lim = ${lim[k].toFixed(3)}</span> <span class="unlim">(non limité : ${unlim[k].toFixed(3)})</span>`;
+    } else {
+      div.innerHTML = `Face ${k+1} (${angles[k]}°) : <span class="ok">φ_lim = ${lim[k].toFixed(3)}</span> (identique)`;
+    }
+    container.appendChild(div);
+  }
+}
+
+function drawCell(poly, cx, cy, fillColor, label, isSelected) {
+  ctx.beginPath();
+  ctx.moveTo(poly[0].x, poly[0].y);
+  for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+  ctx.closePath();
+
+  ctx.fillStyle = fillColor;
+  ctx.fill();
+
+  ctx.strokeStyle = isSelected ? '#0066cc' : '#000000';
+  ctx.lineWidth = isSelected ? 3.5 : 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#000000';
+  ctx.font = 'bold 12px Arial';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label.toFixed(2), cx, cy);
+}
+
+function drawFaceLabels(cx, cy, dist, unlim, lim, angles) {
+  for (let i = 0; i < angles.length; i++) {
+    const rad = angles[i] * Math.PI / 180;
+    const fx = cx + dist * Math.cos(rad);
+    const fy = cy + dist * Math.sin(rad);
+
+    const isDifferent = Math.abs(lim[i] - unlim[i]) > 1e-4;
+    ctx.fillStyle = isDifferent ? 'rgb(220, 0, 0)' : 'rgb(0, 120, 0)';
+    ctx.font = isDifferent ? 'bold 11px Arial' : '10px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(lim[i].toFixed(2), fx, fy);
+  }
+}
+
+function drawCanvas(unlim, lim) {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const cx = canvas.width / 2;
+  const cy = canvas.height / 2;
+  const angles = getAngles(geomMode);
+  const phiNeighbors = neighborsData[geomMode];
+
+  let r, d, labelDist;
+
+  if (geomMode === 0) {
+    r = Math.min(canvas.width, canvas.height) / 4.8;
+    d = r * Math.SQRT2;
+    labelDist = r * 0.5;
+  } else if (geomMode === 1) {
+    r = Math.min(canvas.width, canvas.height) / 4.5;
+    d = r;
+    labelDist = r * 0.35;
+  } else {
+    r = Math.min(canvas.width, canvas.height) / 5.5;
+    d = r * Math.sqrt(3);
+    labelDist = r * 0.68;
+  }
+
+  for (let i = 0; i < angles.length; i++) {
+    const rad = angles[i] * Math.PI / 180;
+    const nx = cx + d * Math.cos(rad);
+    const ny = cy + d * Math.sin(rad);
+    const poly = getPolygonPoints(nx, ny, r, geomMode, false);
+    drawCell(poly, nx, ny, '#e1eeff', phiNeighbors[i], i === selectedNeighbor);
+  }
+
+  const centerPoly = getPolygonPoints(cx, cy, r, geomMode, geomMode === 1);
+  drawCell(centerPoly, cx, cy, '#fff3cd', phiCenter, false);
+  drawFaceLabels(cx, cy, labelDist, unlim, lim, angles);
+}
+
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const clickX = e.clientX - rect.left;
+  const clickY = e.clientY - rect.top;
+
+  const cx = canvas.width / 2;
+  const cy = canvas.height / 2;
+  const angles = getAngles(geomMode);
+
+  let r, d;
+  if (geomMode === 0) { r = Math.min(canvas.width, canvas.height) / 4.8; d = r * Math.SQRT2; }
+  else if (geomMode === 1) { r = Math.min(canvas.width, canvas.height) / 4.5; d = r; }
+  else { r = Math.min(canvas.width, canvas.height) / 5.5; d = r * Math.sqrt(3); }
+
+  for (let i = 0; i < angles.length; i++) {
+    const rad = angles[i] * Math.PI / 180;
+    const nx = cx + d * Math.cos(rad);
+    const ny = cy + d * Math.sin(rad);
+    const poly = getPolygonPoints(nx, ny, r, geomMode, false);
+
+    if (isPointInPolygon(clickX, clickY, poly)) {
+      selectedNeighbor = i;
+      compute();
+      
+      setTimeout(() => {
+        const val = prompt(`Entrez la valeur de φ pour le Voisin ${i+1} (${angles[i]}°) :`, neighborsData[geomMode][i]);
+        if (val !== null && !isNaN(parseFloat(val))) {
+          neighborsData[geomMode][i] = parseFloat(val);
+        }
+        compute();
+      }, 10);
+      break;
+    }
+  }
+});
+
+select.addEventListener('change', (e) => {
+  geomMode = parseInt(e.target.value);
+  selectedNeighbor = -1;
+  compute();
+});
+
+compute();
+</script>
+</body>
+</html>
